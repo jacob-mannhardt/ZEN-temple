@@ -8,7 +8,7 @@ from ..config import config
 from ..errors import InvalidSolutionFolderError
 from ..models.solution_detail import SolutionDetail
 from ..models.solution_list import SolutionList
-from ..repositories.solution_repository import SolutionRepository
+from ..repositories.solution_repository import SectoralKind, SolutionRepository
 
 
 def verify_scenario_name(
@@ -132,6 +132,33 @@ def get_total(
         response[component] = repository.get_total(component)
 
     return response
+
+
+@lru_cache(maxsize=8, typed=True)
+def get_sectoral(
+    solution_name: str,
+    kind: SectoralKind,
+    scenario: Optional[str] = None,
+) -> dict[str, Optional[str]]:
+    """
+    Returns the sectoral costs or emissions and their unit, i.e., the costs or
+    emissions allocated to the final demand of each sector.
+
+    :param solution_name: Name of the solution.
+        Dots will be regarded as subfolders (foo.bar => foo/bar).
+    :param kind: Whether to return the sectoral costs or the sectoral emissions.
+    :param scenario: Name of the scenario. If skipped, the first scenario is taken.
+    """
+    repository = SolutionRepository(solution_name, scenario)
+
+    verify_scenario_name(repository, solution_name, scenario)
+
+    unit_component = "cost_total" if kind == "costs" else "carbon_emissions_annual"
+
+    return {
+        "unit": repository.get_unit(unit_component),
+        "data": repository.get_sectoral(kind),
+    }
 
 
 @lru_cache(maxsize=16, typed=True)

@@ -1,5 +1,5 @@
 import os
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
@@ -14,6 +14,8 @@ from ..config import config
 # Placeholder value used to filter a technology level down to nothing when the
 # selected carrier has no matching reference technologies.
 _NO_MATCH_SENTINEL = "__no_matching_technology__"
+
+SectoralKind = Literal["costs", "emissions"]
 
 
 class SolutionRepository:
@@ -88,6 +90,61 @@ class SolutionRepository:
             total = total.loc[(abs(total) > config.EPS * max(total)).any(axis=1)]
 
         return self.__dataframe_to_csv(total)
+
+    def get_sectoral(self, kind: SectoralKind) -> str:
+        """
+        Returns the costs or emissions of the current scenario allocated to the final
+        demand of each sector, as computed by the Leontief input-output tables of
+        ZEN-garden (`get_sectoral_costs` / `get_sectoral_emissions`).
+
+        The result is indexed by `sector` (carrier of the final demand), `location`
+        (node of the final demand), `source` (technology or carrier causing the
+        costs/emissions), `type` (e.g. capex, opex, fuel or process), and `scope`.
+        The scope is either `direct` (allocated to the sector itself) or `upstream`
+        (embodied in the inputs of the sector, i.e., total minus direct).
+
+        :param kind: Whether to return the sectoral costs or the sectoral emissions.
+        """
+        if kind == "costs":
+            calculate = self.results.get_sectoral_costs
+            type_level = "cost_type"
+        else:
+            calculate = self.results.get_sectoral_emissions
+            type_level = "emission_type"
+
+        # The calculation fails for solutions that lack required components (e.g.
+        # legacy outputs) or for unsupported model structures, which we report
+        # to the client instead of failing with an internal server error.
+        try:
+            total, direct = calculate(self.scenario_name, spatially_resolved=True)
+        except Exception as e:
+            print(f"Warning: Cannot compute sectoral {kind}: {e}")
+            raise HTTPException(
+                status_code=422,
+                detail=f"Sectoral {kind} are not available for this solution",
+            ) from e
+        if total.empty:
+            return ""
+
+        # Aggregate over the origin node of the costs/emissions
+        levels = ["carrier", "node", "component", type_level]
+        total = total.groupby(level=levels).sum()
+        direct = direct.groupby(level=levels).sum()
+        index = total.index.union(direct.index)
+        total = total.reindex(index, fill_value=0)
+        direct = direct.reindex(index, fill_value=0)
+
+        df = pd.concat({"direct": direct, "upstream": total - direct}, names=["scope"])
+        df.index = df.index.set_names(["scope", "sector", "location", "source", "type"])
+        df = df.reorder_levels(["sector", "location", "source", "type", "scope"])
+
+        # Use year indices as columns, analogous to the totals
+        df.columns = pd.RangeIndex(df.shape[1])
+
+        # Skip rows that only contain values close to zero
+        df = df.loc[(abs(df) > config.EPS * abs(df).max().max()).any(axis=1)]
+
+        return self.__dataframe_to_csv(df.sort_index())
 
     def get_full_ts(
         self,

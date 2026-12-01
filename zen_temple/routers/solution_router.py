@@ -7,11 +7,13 @@ from ..controllers.solution_controller import (
     get_energy_balance,
     get_full_ts,
     get_list,
+    get_sectoral,
     get_total,
     get_unit,
 )
 from ..models.solution_detail import SolutionDetail
 from ..models.solution_list import SolutionList
+from ..repositories.solution_repository import SectoralKind
 
 router = APIRouter(prefix="/solutions", tags=["Solutions"])
 
@@ -42,6 +44,18 @@ async def total(
     carrier: Optional[str] = None,
 ) -> dict[str, Optional[str]]:
     return get_total(solution_name, components, unit_component, scenario, carrier)
+
+
+# Like the other endpoints, this one is `async` so that requests are processed one
+# after another. Running it in a thread pool crashes the server, since reading the
+# HDF5 results from multiple threads at once is not thread-safe.
+@router.get("/sectoral")
+async def sectoral(
+    solution_name: str,
+    kind: SectoralKind,
+    scenario: Optional[str] = None,
+) -> dict[str, Optional[str]]:
+    return get_sectoral(solution_name, kind, scenario)
 
 
 @router.get("/full_ts")
